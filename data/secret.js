@@ -1,131 +1,307 @@
-(async function startTwoPhaseScan() {
-    const getInputField = () => document.querySelector('input[name="ScannedBarcode"]') || document.querySelector('input.x-form-text');
-    const getScanButton = () => {
-        const spans = Array.from(document.querySelectorAll('span.x-btn-inner, span[id$="-btnInnerE"]'));
-        const target = spans.find(s => s.textContent.includes("ШК для сканування"));
-        return target ? (target.closest('a') || target.closest('button') || target.parentElement) : null;
-    };
+(async function autoScanUniversal() {
+  const BATCH = 4;
+  const BATCH2 = 1; 
 
-    // --- ВВЕДЕННЯ: число, час, бейдж ---
-    const dayIn = parseInt(prompt('Число дня (наприклад 8):'), 10);
-    if (!dayIn || dayIn < 1 || dayIn > 31) return;
-    const tm = (prompt('Граничний час (ГГ:ХХ), наприклад 11:40:') || '').match(/^(\d{1,2}):(\d{2})$/);
-    if (!tm) return;
-    const limitMin = +tm[1] * 60 + +tm[2];
-    const backupCode = prompt('Введіть 10-значний код бейджа:');
-    if (!backupCode || backupCode.length !== 10) return;
+  const grid = Ext.ComponentQuery.query('gridpanel').find(g => /BarcodesToScan$/.test(g.id) && g.isVisible(true))
+            || Ext.ComponentQuery.query('gridpanel').find(g => /BarcodesToScan$/.test(g.id));
+  if (!grid) return console.log('❌ Грід BarcodesToScan не знайдено');
 
-    const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const fid = grid.id.replace(/BarcodesToScan$/, '');
+  const st = grid.getStore();
 
-    async function setExtValueWithTrigger(inputEl, btnEl, val) {
-        if (document.activeElement) document.activeElement.blur();
-        inputEl.focus();
-        const valWithSpace = val + " ";
-        if (typeof Ext !== 'undefined' && Ext.getCmp) {
-            const cmp = Ext.getCmp(inputEl.id);
-            if (cmp && cmp.setValue) cmp.setValue(valWithSpace);
-            else inputEl.value = valWithSpace;
-        } else {
-            inputEl.value = valWithSpace;
+  const dayIn = parseInt(prompt('Число (наприклад 11):'), 10);
+  const tm = (prompt('Граничний час (ГГ:ХХ), наприклад 11:40:') || '').match(/^(\d{1,2}):(\d{2})$/);
+  if (!dayIn || !tm) return console.log('❌ Невірне число або час');
+  const limit = +tm[1] * 60 + +tm[2];
+
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+  const select = () => {
+    const out = [];
+    for (const r of st.getRange()) {
+      const m = (r.data.DepartureTime || '').match(/^(\d{2})[.-]\d{2}[.-]\d{4}\s+(\d{2}):(\d{2})/);
+      if (!m || +m[1] !== dayIn || (+m[2] * 60 + +m[3]) > limit) continue;
+
+      const rawBarcode = r.data.Barcode;
+      if (rawBarcode) {
+        const clean = rawBarcode.split('(')[0].trim();
+        if (clean.length >= 8 && /^\d+$/.test(clean)) {
+          out.push(clean);
         }
-        inputEl.dispatchEvent(new Event('input', { bubbles: true }));
-        inputEl.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', keyCode: 32, which: 32, bubbles: true }));
-        inputEl.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', keyCode: 32, which: 32, bubbles: true }));
-        await sleep(50);
-        if (typeof Ext !== 'undefined' && Ext.getCmp) {
-            const cmp = Ext.getCmp(inputEl.id);
-            if (cmp && cmp.setValue) cmp.setValue(val);
-            else inputEl.value = val;
-        } else {
-            inputEl.value = val;
+      }
+    }
+    return [...new Set(out)];
+  };
+
+  const decodeInfo = raw => {
+    const m = raw.match(/setValue\("([^"]*)"\)/);
+    if (!m) return '';
+    try {
+      return JSON.parse(`"${m[1].replace(/"/g, '\\"')}"`);
+    } catch {
+      return m[1];
+    }
+  };
+
+  // Збираємо базові поля сесії з будь-якого запиту з SID
+  let baseSessionParams = window._baseSessionParams || null;
+  Ext.Ajax.on('beforerequest', (conn, opts) => {
+    if (opts?.params?.SID) {
+      const copy = { ...opts.params };
+      delete copy._pldata;
+      delete copy.text;
+      baseSessionParams = { ...(baseSessionParams || {}), ...copy };
+      window._baseSessionParams = baseSessionParams;
+    }
+  });
+
+  function findScanCmp() {
+    const allFields = Ext.ComponentQuery.query('textfield, triggerfield, combo') || [];
+    return allFields.find(c =>
+      c.isVisible && c.isVisible(true) && !c.disabled && !c.readOnly &&
+      (c.name === 'ScannedBarcode' || /barcode|scan/i.test(c.name || '') || /відсканований/i.test(c.fieldLabel || ''))
+    ) || null;
+  }
+
+  async function triggerScanField(val) {
+    const cmp = findScanCmp();
+    const inputEl = cmp?.inputEl?.dom
+      || Array.from(document.querySelectorAll('input[name="ScannedBarcode"]')).find(el => el.offsetParent !== null);
+    if (!inputEl) return false;
+
+    inputEl.focus();
+    if (cmp?.setValue) {
+      cmp.setValue(val + ' ');
+      cmp.fireEvent?.('change', cmp, val + ' ', '');
+      await sleep(30);
+      cmp.setValue(val);
+      cmp.fireEvent?.('change', cmp, val, val + ' ');
+    } else {
+      inputEl.value = val + ' ';
+      inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+      await sleep(30);
+      inputEl.value = val;
+      inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+      inputEl.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
+    await sleep(40);
+    const keyOpts = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true };
+    inputEl.dispatchEvent(new KeyboardEvent('keydown', keyOpts));
+    inputEl.dispatchEvent(new KeyboardEvent('keypress', keyOpts));
+    inputEl.dispatchEvent(new KeyboardEvent('keyup', keyOpts));
+    cmp?.fireEvent?.('specialkey', cmp, {
+      getKey: () => 13,
+      isSpecialKey: () => true,
+      stopEvent: () => {}
+    });
+    return true;
+  }
+
+  function waitForManualScan(timeoutMs = 60000) {
+    console.log('⏳ Ручний fallback: відскануйте 1 будь-який ШК вручну (сканером або з клавіатури)...');
+    return new Promise((res, rej) => {
+      const h = (c, o) => {
+        if (!o.params || !o.params.SID) return;
+        const ev = o.params.event || '';
+        if (!ev || ev === 'RefreshBarcodesForScan') return;
+
+        let barcodeKey = null;
+        let hasTrailingSpace = false;
+        for (const [k, v] of Object.entries(o.params)) {
+          if (['SID', 'id', 'event', 'source', 'MdmId', '_pldata'].includes(k)) continue;
+          const str = String(v ?? '');
+          if (/^\d{8,}\s*$/.test(str)) {
+            barcodeKey = k;
+            hasTrailingSpace = str.endsWith(' ');
+            break;
+          }
         }
-        inputEl.dispatchEvent(new Event('input', { bubbles: true }));
-        inputEl.dispatchEvent(new Event('change', { bubbles: true }));
-        inputEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', keyCode: 8, which: 8, bubbles: true }));
-        inputEl.dispatchEvent(new KeyboardEvent('keyup', { key: 'Backspace', keyCode: 8, which: 8, bubbles: true }));
-        await sleep(100);
-        inputEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, which: 13, bubbles: true }));
-        inputEl.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', keyCode: 13, which: 13, bubbles: true }));
-        if (btnEl) btnEl.click();
+        if (!barcodeKey) return;
+
+        Ext.Ajax.un('beforerequest', h);
+        const t = { ...o.params };
+        delete t._pldata;
+        res({ tpl: t, barcodeKey, hasTrailingSpace, source: 'manual' });
+      };
+
+      Ext.Ajax.on('beforerequest', h);
+      setTimeout(() => {
+        Ext.Ajax.un('beforerequest', h);
+        rej(new Error('Час очікування ручного скану вийшов'));
+      }, timeoutMs);
+    });
+  }
+
+  async function resolveTemplate(sampleCode) {
+    // 1. Готовий кеш шаблону в цій сесії
+    if (window._scanTpl?.tpl?.SID) {
+      return { ...window._scanTpl, source: 'cache' };
     }
 
-    // Відбір: рівно це число + час <= дедлайну
-    function getValidBarcodes() {
-        const rows = Array.from(document.querySelectorAll('tr.x-grid-row'));
-        const list = [];
-        for (const row of rows) {
-            const cells = Array.from(row.querySelectorAll('.x-grid-cell-inner, td.x-grid-cell'));
-            let foundBarcode = null;
-            let dateOk = false;
-            for (const cell of cells) {
-                const text = cell.textContent.trim();
-                if (!dateOk) {
-                    const m = text.match(/^(\d{2})-\d{2}-\d{4}\s+(\d{2}):(\d{2})/);
-                    if (m) dateOk = (+m[1] === dayIn) && ((+m[2] * 60 + +m[3]) <= limitMin);
-                }
-                if (!foundBarcode) {
-                    const clean = text.split('(')[0].trim();
-                    if (clean.length >= 8 && !clean.includes('-202') && /^[A-Za-z0-9\s-]+$/.test(clean)) {
-                        foundBarcode = clean;
-                    }
-                }
-            }
-            if (foundBarcode && dateOk) list.push(foundBarcode);
+    // 2. Пробуємо зловити ScannedBarcodeTextChange автоматично після тригера поля
+    const autoScanCaptured = await new Promise(async res => {
+      let done = false;
+      const h = (c, o) => {
+        if (done || !o.params || o.params.event !== 'ScannedBarcodeTextChange') return;
+        done = true;
+        Ext.Ajax.un('beforerequest', h);
+        const t = { ...o.params };
+        delete t._pldata;
+        const barcodeKey = 'text' in t ? 'text' : (Object.keys(t).find(k => /^\d{8,}\s*$/.test(String(t[k] ?? ''))) || 'text');
+        const hasTrailingSpace = String(t[barcodeKey] ?? '').endsWith(' ') || true;
+        res({ tpl: t, barcodeKey, hasTrailingSpace, source: 'auto-event' });
+      };
+      Ext.Ajax.on('beforerequest', h);
+      await triggerScanField(sampleCode);
+      setTimeout(() => {
+        if (!done) {
+          done = true;
+          Ext.Ajax.un('beforerequest', h);
+          res(null);
         }
-        return [...new Set(list)];
+      }, 1500);
+    });
+    if (autoScanCaptured) return autoScanCaptured;
+
+    // 3. Якщо є SID з інших AJAX-запитів (наприклад RefreshBarcodesForScan) — збираємо шаблон автоматично
+    if (baseSessionParams?.SID) {
+      return {
+        tpl: {
+          ...baseSessionParams,
+          id: baseSessionParams.id || fid,
+          event: 'ScannedBarcodeTextChange'
+        },
+        barcodeKey: 'text',
+        hasTrailingSpace: true,
+        source: 'auto-session'
+      };
     }
 
-    // --- Підсумок зі швидкістю ---
-    let total = 0, badges = 0;
-    const t0 = performance.now();
-    const report = async title => {
-        await sleep(300);
-        const left = getValidBarcodes().length;
-        const scanned = total - left;
-        const sec = Math.max((performance.now() - t0) / 1000, 0.001);
-        console.log(
-            `${title}\n` +
-            `Відскановано ШК: ${scanned} з ${total} (залишилось: ${left}, з бейджем: ${badges})\n` +
-            `Витрачено часу: ${sec.toFixed(1)} с\n` +
-            `Швидкість: ${(scanned / sec).toFixed(2)} ШК/с`
-        );
-        alert(`${title}\nВідскановано: ${scanned} з ${total}\nЧас: ${sec.toFixed(1)} с\nШвидкість: ${(scanned / sec).toFixed(2)} ШК/с`);
-    };
+    // 4. Fallback на ручне сканування
+    return await waitForManualScan(60000).catch(e => {
+      console.log('❌', e.message);
+      return null;
+    });
+  }
 
-    // --- ЕТАП 1 ---
-    let items = getValidBarcodes();
-    total = items.length;
-    console.log(`[ЕТАП 1] Знайдено ШК: ${total}`);
-    if (!total) return alert(`Не знайдено ШК за ${dayIn} числа до ${tm[0]}`);
+  const initialList = select();
+  if (!initialList.length) return console.log(`⚠️ Немає ШК за ${dayIn} числа до ${tm[0]}`);
+  console.log(`🔎 Знайдено ШК за умовою: ${initialList.length}`);
 
-    for (let i = 0; i < items.length; i++) {
-        const input = getInputField();
-        const btn = getScanButton();
-        if (!input) { console.log("Не знайдено поле name='ScannedBarcode'!"); break; }
-        await setExtValueWithTrigger(input, btn, items[i]);
-        await sleep(250);
-        if ((i + 1) % 10 === 0) console.log(`[1] ${i + 1}/${items.length}`);
+  let captured = await resolveTemplate(initialList[0]);
+  if (!captured) return;
+
+  let tpl = { ...captured.tpl, id: captured.tpl.id || fid };
+  let { barcodeKey, hasTrailingSpace } = captured;
+  window._scanTpl = { tpl, barcodeKey, hasTrailingSpace };
+  console.log(`✅ Шаблон готовий (${captured.source}): event="${tpl.event}", поле="${barcodeKey}", id="${tpl.id}"`);
+
+  await sleep(500);
+
+  const send = text => new Promise(r => Ext.Ajax.request({
+    url: 'index.php',
+    method: 'POST',
+    params: { ...tpl, [barcodeKey]: hasTrailingSpace ? (text + ' ') : text },
+    callback: (o, ok, resp) => r({ ok, status: resp?.status, raw: resp?.responseText || '' })
+  }));
+
+  const apply = raw => { try { (0, eval)(raw); } catch (e) {} };
+  const isErr = raw => /Bad request|logout|login/i.test(raw) && !/InformationField/.test(raw);
+
+  let halt = null;
+  let loggedSample = false;
+
+  const pool = async (items, n, fn) => {
+    let i = 0;
+    await Promise.all(Array.from({ length: n }, async () => {
+      while (i < items.length && !halt) {
+        if (window._stop) { halt = 'Зупинено вручну'; return; }
+        await fn(items[i++]);
+      }
+    }));
+  };
+
+  window._stop = false;
+  let badges = 0;
+
+  // --- ЕТАП 1 ---
+  let list = select();
+  const count1 = list.length;
+  console.log(`[1] Залишилось до сканування: ${count1}, паралельно: ${BATCH}`);
+
+  const t1Start = performance.now();
+  await pool(list, BATCH, async code => {
+    const res = await send(code);
+    if (!loggedSample) {
+      loggedSample = true;
+      const info = decodeInfo(res.raw);
+      console.log('📥 Приклад відповіді:', res.status, info ? `[${info}]` : res.raw.slice(0, 200));
+
+      // Якщо автошаблон отримав відмову/помилку — пробуємо один раз перейти на ручний fallback
+      if (captured.source !== 'manual' && (!res.ok || isErr(res.raw) || /невірн|сесі|sid|помилка запиту/i.test(info))) {
+        console.log('⚠️ Автошаблон не прийнято сервером, перемикаємось на ручний перехоп...');
+        delete window._scanTpl;
+        const manual = await waitForManualScan(60000).catch(() => null);
+        if (manual) {
+          tpl = { ...manual.tpl, id: manual.tpl.id || fid };
+          barcodeKey = manual.barcodeKey;
+          hasTrailingSpace = manual.hasTrailingSpace;
+          captured = manual;
+          window._scanTpl = { tpl, barcodeKey, hasTrailingSpace };
+          res = await send(code);
+        }
+      }
     }
-    items = null;
-    await sleep(150);
 
-    // --- ЕТАП 2: що залишилось ---
-    const remaining = getValidBarcodes();
-    console.log(`[ЕТАП 2] Залишилось (потрібен бейдж): ${remaining.length}`);
-    if (!remaining.length) return report('✅ Усе відскановано на першому етапі');
-
-    // --- ЕТАП 3: ШК -> бейдж ---
-    for (let j = 0; j < remaining.length; j++) {
-        const input = getInputField();
-        const btn = getScanButton();
-        if (!input) break;
-        await setExtValueWithTrigger(input, btn, remaining[j]);
-        await sleep(150);
-        await setExtValueWithTrigger(input, btn, backupCode);
-        await sleep(150);
-        badges++;
-        if ((j + 1) % 10 === 0) console.log(`[3] ${j + 1}/${remaining.length}`);
+    if (!res.ok || isErr(res.raw)) {
+      halt = `Помилка сервера (${res.status}) на ${code}`;
+      return;
     }
+    apply(res.raw);
+  });
+  const t1End = performance.now();
 
-    await report('✅ Повний цикл завершено');
+  if (halt) {
+    const sec1 = Math.max((t1End - t1Start) / 1000, 0.001);
+    return console.log(`❌ ${halt}\n[Етап 1] Час: ${sec1.toFixed(1)} с`);
+  }
+
+  // --- ЕТАП 2 (з бейджем) ---
+  await sleep(400);
+  list = select();
+  console.log(`[2] Залишилось (потрібен бейдж): ${list.length}`);
+  let t2Start = 0, t2End = 0, count2 = 0;
+
+  if (list.length) {
+    count2 = list.length;
+    const badge = prompt('Код бейджа (10 цифр):');
+    if (!badge || badge.length !== 10) return console.log('❌ Бейдж не введено');
+
+    t2Start = performance.now();
+    await pool(list, BATCH2, async code => {
+      let res = await send(code);
+      if (!res.ok || isErr(res.raw)) { halt = `Помилка сервера на ${code}`; return; }
+      apply(res.raw);
+      await sleep(80);
+
+      res = await send(badge);
+      apply(res.raw);
+      await sleep(80);
+      badges++;
+    });
+    t2End = performance.now();
+  }
+
+  await sleep(500);
+  const leftFinal = select().length;
+  const sec1 = Math.max((t1End - t1Start) / 1000, 0.001);
+  const sec2 = count2 > 0 ? Math.max((t2End - t2Start) / 1000, 0.001) : 0;
+
+  console.log(
+    `✅ Готово\n` +
+    `🔸 Етап 1: ${count1} ШК за ${sec1.toFixed(1)} с (${(count1 / sec1).toFixed(2)} ШК/с)\n` +
+    `🔸 Етап 2: ${count2} пар за ${sec2.toFixed(1)} с\n` +
+    `📦 Залишилось у гріді: ${leftFinal} (з бейджем: ${badges})`
+  );
 })();
