@@ -1,6 +1,6 @@
 (async function autoScanUniversal() {
   const BATCH = 4;
-  const BATCH2 = 1; 
+  const BATCH2 = 1;
 
   const grid = Ext.ComponentQuery.query('gridpanel').find(g => /BarcodesToScan$/.test(g.id) && g.isVisible(true))
             || Ext.ComponentQuery.query('gridpanel').find(g => /BarcodesToScan$/.test(g.id));
@@ -45,7 +45,8 @@
 
   // Збираємо базові поля сесії з будь-якого запиту з SID
   let baseSessionParams = window._baseSessionParams || null;
-  Ext.Ajax.on('beforerequest', (conn, opts) => {
+
+  const sessionHandler = (conn, opts) => {
     if (opts?.params?.SID) {
       const copy = { ...opts.params };
       delete copy._pldata;
@@ -53,7 +54,19 @@
       baseSessionParams = { ...(baseSessionParams || {}), ...copy };
       window._baseSessionParams = baseSessionParams;
     }
-  });
+  };
+
+  // Знімаємо слухач попереднього запуску (якщо скрипт запускали без перезавантаження сторінки)
+  if (window._scanSessionHandler) {
+    Ext.Ajax.un('beforerequest', window._scanSessionHandler);
+  }
+  window._scanSessionHandler = sessionHandler;
+  Ext.Ajax.on('beforerequest', sessionHandler);
+
+  const cleanup = () => {
+    Ext.Ajax.un('beforerequest', sessionHandler);
+    if (window._scanSessionHandler === sessionHandler) delete window._scanSessionHandler;
+  };
 
   function findScanCmp() {
     const allFields = Ext.ComponentQuery.query('textfield, triggerfield, combo') || [];
@@ -135,7 +148,10 @@
 
   async function resolveTemplate(sampleCode) {
     // 1. Готовий кеш шаблону в цій сесії
-    if (window._scanTpl?.tpl?.SID) {
+    if (window._scanTpl?.tpl?.SID && window._scanTpl.tpl.id === fid) {
+      if (baseSessionParams?.SID && baseSessionParams.SID !== window._scanTpl.tpl.SID) {
+        window._scanTpl.tpl.SID = baseSessionParams.SID; // SID оновився без перезавантаження
+      }
       return { ...window._scanTpl, source: 'cache' };
     }
 
@@ -169,7 +185,7 @@
       return {
         tpl: {
           ...baseSessionParams,
-          id: baseSessionParams.id || fid,
+          id: fid || baseSessionParams.id,
           event: 'ScannedBarcodeTextChange'
         },
         barcodeKey: 'text',
@@ -185,123 +201,150 @@
     });
   }
 
-  const initialList = select();
-  if (!initialList.length) return console.log(`⚠️ Немає ШК за ${dayIn} числа до ${tm[0]}`);
-  console.log(`🔎 Знайдено ШК за умовою: ${initialList.length}`);
-
-  let captured = await resolveTemplate(initialList[0]);
-  if (!captured) return;
-
-  let tpl = { ...captured.tpl, id: captured.tpl.id || fid };
-  let { barcodeKey, hasTrailingSpace } = captured;
-  window._scanTpl = { tpl, barcodeKey, hasTrailingSpace };
-  console.log(`✅ Шаблон готовий (${captured.source}): event="${tpl.event}", поле="${barcodeKey}", id="${tpl.id}"`);
-
-  await sleep(500);
-
-  const send = text => new Promise(r => Ext.Ajax.request({
-    url: 'index.php',
-    method: 'POST',
-    params: { ...tpl, [barcodeKey]: hasTrailingSpace ? (text + ' ') : text },
-    callback: (o, ok, resp) => r({ ok, status: resp?.status, raw: resp?.responseText || '' })
-  }));
-
-  const apply = raw => { try { (0, eval)(raw); } catch (e) {} };
-  const isErr = raw => /Bad request|logout|login/i.test(raw) && !/InformationField/.test(raw);
-
-  let halt = null;
-  let loggedSample = false;
-
-  const pool = async (items, n, fn) => {
-    let i = 0;
-    await Promise.all(Array.from({ length: n }, async () => {
-      while (i < items.length && !halt) {
-        if (window._stop) { halt = 'Зупинено вручну'; return; }
-        await fn(items[i++]);
+  async function main() {
+    const initialList = select();
+    if (!initialList.length) {
+      const sample = st.getRange()[0]?.data;
+      console.log(`⚠️ Немає ШК за ${dayIn} числа до ${tm[0]}`);
+      if (sample) {
+        console.log('🔎 Приклад 1-го запису Store:', {
+          keys: Object.keys(sample),
+          DepartureTime: sample.DepartureTime,
+          Barcode: sample.Barcode
+        });
+      } else {
+        console.log('🔎 Store порожній (0 записів)');
       }
-    }));
-  };
-
-  window._stop = false;
-  let badges = 0;
-
-  // --- ЕТАП 1 ---
-  let list = select();
-  const count1 = list.length;
-  console.log(`[1] Залишилось до сканування: ${count1}, паралельно: ${BATCH}`);
-
-  const t1Start = performance.now();
-  await pool(list, BATCH, async code => {
-    const res = await send(code);
-    if (!loggedSample) {
-      loggedSample = true;
-      const info = decodeInfo(res.raw);
-      console.log('📥 Приклад відповіді:', res.status, info ? `[${info}]` : res.raw.slice(0, 200));
-
-      // Якщо автошаблон отримав відмову/помилку — пробуємо один раз перейти на ручний fallback
-      if (captured.source !== 'manual' && (!res.ok || isErr(res.raw) || /невірн|сесі|sid|помилка запиту/i.test(info))) {
-        console.log('⚠️ Автошаблон не прийнято сервером, перемикаємось на ручний перехоп...');
-        delete window._scanTpl;
-        const manual = await waitForManualScan(60000).catch(() => null);
-        if (manual) {
-          tpl = { ...manual.tpl, id: manual.tpl.id || fid };
-          barcodeKey = manual.barcodeKey;
-          hasTrailingSpace = manual.hasTrailingSpace;
-          captured = manual;
-          window._scanTpl = { tpl, barcodeKey, hasTrailingSpace };
-          res = await send(code);
-        }
-      }
-    }
-
-    if (!res.ok || isErr(res.raw)) {
-      halt = `Помилка сервера (${res.status}) на ${code}`;
       return;
     }
-    apply(res.raw);
-  });
-  const t1End = performance.now();
+    console.log(`🔎 Знайдено ШК за умовою: ${initialList.length}`);
 
-  if (halt) {
-    const sec1 = Math.max((t1End - t1Start) / 1000, 0.001);
-    return console.log(`❌ ${halt}\n[Етап 1] Час: ${sec1.toFixed(1)} с`);
-  }
+    let captured = await resolveTemplate(initialList[0]);
+    if (!captured) return;
 
-  // --- ЕТАП 2 (з бейджем) ---
-  await sleep(400);
-  list = select();
-  console.log(`[2] Залишилось (потрібен бейдж): ${list.length}`);
-  let t2Start = 0, t2End = 0, count2 = 0;
+    let tpl = { ...captured.tpl, id: captured.tpl.id || fid };
+    let { barcodeKey, hasTrailingSpace } = captured;
+    window._scanTpl = { tpl, barcodeKey, hasTrailingSpace };
+    console.log(`✅ Шаблон готовий (${captured.source}): event="${tpl.event}", поле="${barcodeKey}", id="${tpl.id}"`);
 
-  if (list.length) {
-    count2 = list.length;
-    const badge = prompt('Код бейджа (10 цифр):');
-    if (!badge || badge.length !== 10) return console.log('❌ Бейдж не введено');
+    await sleep(500);
 
-    t2Start = performance.now();
-    await pool(list, BATCH2, async code => {
-      let res = await send(code);
-      if (!res.ok || isErr(res.raw)) { halt = `Помилка сервера на ${code}`; return; }
+    const send = text => new Promise(r => Ext.Ajax.request({
+      url: 'index.php',
+      method: 'POST',
+      params: { ...tpl, [barcodeKey]: hasTrailingSpace ? (text + ' ') : text },
+      callback: (o, ok, resp) => r({ ok, status: resp?.status, raw: resp?.responseText || '' })
+    }));
+
+    const apply = raw => { try { (0, eval)(raw); } catch (e) {} };
+    const isErr = raw => /Bad request|logout|login/i.test(raw) && !/InformationField/.test(raw);
+
+    let halt = null;
+    let loggedSample = false;
+
+    const pool = async (items, n, fn) => {
+      let i = 0;
+      await Promise.all(Array.from({ length: n }, async () => {
+        while (i < items.length && !halt) {
+          if (window._stop) { halt = 'Зупинено вручну'; return; }
+          await fn(items[i++]);
+        }
+      }));
+    };
+
+    window._stop = false;
+    let badges = 0;
+
+    // --- ЕТАП 1 ---
+    let list = select();
+    const count1 = list.length;
+    console.log(`[1] Залишилось до сканування: ${count1}, паралельно: ${BATCH}`);
+
+    const t1Start = performance.now();
+    await pool(list, BATCH, async code => {
+      let res = await send(code); // let, бо нижче res може бути перепризначено
+      if (!loggedSample) {
+        loggedSample = true;
+        const info = decodeInfo(res.raw);
+        console.log('📥 Приклад відповіді:', res.status, info ? `[${info}]` : res.raw.slice(0, 200));
+
+        // Якщо автошаблон отримав відмову/помилку — пробуємо один раз перейти на ручний fallback
+        if (captured.source !== 'manual' && (!res.ok || isErr(res.raw) || /невірн|сесі|sid|помилка запиту/i.test(info))) {
+          console.log('⚠️ Автошаблон не прийнято сервером, перемикаємось на ручний перехоп...');
+          delete window._scanTpl;
+          const manual = await waitForManualScan(60000).catch(() => null);
+          if (manual) {
+            tpl = { ...manual.tpl, id: manual.tpl.id || fid };
+            barcodeKey = manual.barcodeKey;
+            hasTrailingSpace = manual.hasTrailingSpace;
+            captured = manual;
+            window._scanTpl = { tpl, barcodeKey, hasTrailingSpace };
+            res = await send(code);
+          }
+        }
+      }
+
+      if (!res.ok || isErr(res.raw)) {
+        halt = `Помилка сервера (${res.status}) на ${code}`;
+        return;
+      }
       apply(res.raw);
-      await sleep(80);
-
-      res = await send(badge);
-      apply(res.raw);
-      await sleep(80);
-      badges++;
     });
-    t2End = performance.now();
+    const t1End = performance.now();
+
+    if (halt) {
+      const sec1 = Math.max((t1End - t1Start) / 1000, 0.001);
+      return console.log(`❌ ${halt}\n[Етап 1] Час: ${sec1.toFixed(1)} с`);
+    }
+
+    // --- ЕТАП 2 (з бейджем) ---
+    await sleep(400);
+    list = select();
+    console.log(`[2] Залишилось (потрібен бейдж): ${list.length}`);
+    let t2Start = 0, t2End = 0, count2 = 0;
+
+    if (list.length) {
+      count2 = list.length;
+      const badge = prompt('Код бейджа (10 цифр):');
+      if (!badge || badge.length !== 10) return console.log('❌ Бейдж не введено');
+
+      t2Start = performance.now();
+      await pool(list, BATCH2, async code => {
+        let res = await send(code);
+        if (!res.ok || isErr(res.raw)) { halt = `Помилка сервера на ${code}`; return; }
+        apply(res.raw);
+        await sleep(80);
+
+        res = await send(badge);
+        apply(res.raw);
+        await sleep(80);
+        badges++;
+      });
+      t2End = performance.now();
+
+      // Перевірка halt після етапу 2
+      if (halt) {
+        const sec2 = Math.max((t2End - t2Start) / 1000, 0.001);
+        return console.log(`❌ ${halt}\n[Етап 2] Час: ${sec2.toFixed(1)} с, оброблено з бейджем: ${badges}`);
+      }
+    }
+
+    await sleep(500);
+    const leftFinal = select().length;
+    const sec1 = Math.max((t1End - t1Start) / 1000, 0.001);
+    const sec2 = count2 > 0 ? Math.max((t2End - t2Start) / 1000, 0.001) : 0;
+
+    console.log(
+      `✅ Готово\n` +
+      `🔸 Етап 1: ${count1} ШК за ${sec1.toFixed(1)} с (${(count1 / sec1).toFixed(2)} ШК/с)\n` +
+      `🔸 Етап 2: ${count2} пар за ${sec2.toFixed(1)} с\n` +
+      `📦 Залишилось у гріді: ${leftFinal} (з бейджем: ${badges})`
+    );
   }
 
-  await sleep(500);
-  const leftFinal = select().length;
-  const sec1 = Math.max((t1End - t1Start) / 1000, 0.001);
-  const sec2 = count2 > 0 ? Math.max((t2End - t2Start) / 1000, 0.001) : 0;
-
-  console.log(
-    `✅ Готово\n` +
-    `🔸 Етап 1: ${count1} ШК за ${sec1.toFixed(1)} с (${(count1 / sec1).toFixed(2)} ШК/с)\n` +
-    `🔸 Етап 2: ${count2} пар за ${sec2.toFixed(1)} с\n` +
-    `📦 Залишилось у гріді: ${leftFinal} (з бейджем: ${badges})`
-  );
+  try {
+    await main();
+  } finally {
+    cleanup(); // знімаємо слухач при будь-якому виході
+  }
 })();
