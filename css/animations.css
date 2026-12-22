@@ -35,13 +35,6 @@ html {
     }
 }
 
-@keyframes heroIn {
-    from {
-        opacity: 0;
-        transform: translateY(18px);
-    }
-}
-
 @keyframes dropIn {
     from {
         opacity: 0;
@@ -93,40 +86,17 @@ html {
 /* ============================================================
    INDEX.HTML — HERO (входить при завантаженні, без JS)
    ============================================================ */
-.hero .container>* {
-    animation: heroIn 0.75s var(--ease-out) backwards;
-}
-
-.hero .container> :nth-child(1) {
-    animation-delay: 0.05s;
-}
-
-.hero .container> :nth-child(2) {
-    animation-delay: 0.15s;
-}
-
-.hero .container> :nth-child(3) {
-    animation-delay: 0.25s;
-}
-
-.hero .container> :nth-child(4) {
-    animation-delay: 0.35s;
-}
-
-.hero .container> :nth-child(5) {
-    animation-delay: 0.42s;
-}
 
 /* ============================================================
    INDEX.HTML — поява елементів при скролі
    Сховані лише коли JS активний (клас .js на <html>),
    тож без JS усе видно як завжди.
    ============================================================ */
-.js :is(.section-title, .btn-ext-neon, .section-sub, .step, .warning, .cat-title, #cards .card, footer .container):not(.in) {
+.js :is(.step, .warning, .cat-title, #cards .card):not(.in) {
     opacity: 0;
 }
 
-.js :is(.section-title, .btn-ext-neon, .section-sub, .step, .warning, .cat-title, #cards .card, footer .container).in {
+.js :is(.step, .warning, .cat-title, #cards .card).in {
     animation: riseIn 0.65s var(--ease-out) var(--d, 0ms) backwards;
 }
 
@@ -269,80 +239,6 @@ mark {
 /* ============================================================
    ГЛІТЧ бейджа-пасхалки (клас .glitch додає js/animations.js)
    ============================================================ */
-@keyframes glitch {
-    0% {
-        transform: translate(0);
-        text-shadow: none;
-        clip-path: none;
-    }
-
-    8% {
-        transform: translate(-3px, 1px) skewX(-10deg);
-        text-shadow: 3px 0 #ff3860, -3px 0 #00e5ff;
-        clip-path: inset(0 0 55% 0);
-        border-color: #ff3860;
-    }
-
-    16% {
-        transform: translate(3px, -1px) skewX(8deg);
-        text-shadow: -3px 0 #ff3860, 3px 0 #00e5ff;
-        clip-path: inset(45% 0 0 0);
-        border-color: #00e5ff;
-    }
-
-    24% {
-        transform: translate(-2px, 0);
-        text-shadow: 2px 0 #00e5ff, -2px 0 #ff3860;
-        clip-path: inset(20% 0 40% 0);
-    }
-
-    32% {
-        transform: translate(2px, 1px) skewX(-6deg);
-        text-shadow: -2px 0 #ff3860, 2px 0 #00e5ff;
-        clip-path: none;
-        border-color: #ff3860;
-    }
-
-    40% {
-        transform: translate(0);
-        text-shadow: none;
-        clip-path: none;
-    }
-
-    52% {
-        transform: translate(4px, -1px) skewX(12deg);
-        text-shadow: 4px 0 #00e5ff, -4px 0 #ff3860;
-        clip-path: inset(60% 0 0 0);
-        border-color: #00e5ff;
-    }
-
-    60% {
-        transform: translate(-4px, 1px) skewX(-12deg);
-        text-shadow: -4px 0 #ff3860, 4px 0 #00e5ff;
-        clip-path: inset(0 0 65% 0);
-    }
-
-    70% {
-        transform: translate(1px, 0);
-        text-shadow: 2px 0 #ff3860, -2px 0 #00e5ff;
-        clip-path: none;
-    }
-
-    82% {
-        transform: translate(-1px, 0) skewX(4deg);
-        text-shadow: -1px 0 #00e5ff, 1px 0 #ff3860;
-    }
-
-    100% {
-        transform: translate(0);
-        text-shadow: none;
-        clip-path: none;
-    }
-}
-
-#secret-badge.glitch {
-    animation: glitch 0.65s steps(1, end);
-}
 
 /* ============================================================
    ГЛІТЧ НА ВСЮ СТОРІНКУ (клас .glitch-page на <body>)
@@ -443,20 +339,6 @@ html.glitch-page-on {
     }
 }
 
-@supports ((-webkit-background-clip: text) or (background-clip: text)) {
-    .hero h1 .accent {
-        background-image: linear-gradient(100deg, #58a6ff 0%, #58a6ff 43%, #a9d1ff 50%, #58a6ff 57%, #58a6ff 100%);
-        background-size: 250% 100%;
-        background-repeat: no-repeat;
-        background-position: 100% 0;
-        -webkit-background-clip: text;
-        background-clip: text;
-        -webkit-text-fill-color: transparent;
-        color: transparent;
-        animation: shine 6s ease-in-out 1.8s infinite;
-    }
-}
-
 /* ============================================================
    ФОН: випадкові крапки + неонові лінії до курсора
    Малює js/animations.js (функція initNeonField) на <canvas id="neon-bg">.
@@ -525,7 +407,7 @@ body::before {
         transition-delay: 0s !important;
     }
 
-    .js :is(.section-title, .section-sub, .step, .warning, .cat-title, #cards .card, footer .container):not(.in) {
+    .js :is(.step, .warning, .cat-title, #cards .card):not(.in) {
         opacity: 1;
     }
 }

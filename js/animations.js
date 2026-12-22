@@ -24,7 +24,8 @@
 
     function initHaptics() {
         // Вібруємо, коли main.js успішно скопіював код (кнопка отримує клас .copied)
-        new MutationObserver(function (mutations) {
+        var cards = document.getElementById("cards");
+        if (cards) new MutationObserver(function (mutations) {
             mutations.forEach(function (m) {
                 var t = m.target;
                 if (
@@ -36,7 +37,7 @@
                     buzz(25);
                 }
             });
-        }).observe(document.body, {
+        }).observe(cards, {
             subtree: true,
             attributes: true,
             attributeFilter: ["class"],
@@ -64,7 +65,7 @@
 
     // Елементи, що з'являються при скролі (мають збігатися з animations.css)
     var REVEAL_SELECTOR =
-        ".section-title, .btn-ext-neon, .section-sub, .step, .warning, .cat-title, #cards .card, footer .container";
+        ".step, .warning, .cat-title, #cards .card";
 
     /* ---------- Поява при скролі (index.html) ---------- */
     function initReveal() {
@@ -393,7 +394,8 @@
                         sp: doTwinkle ? 0.25 + Math.random() * 0.9 : 0.05 + Math.random() * 0.08,
                         tw: doTwinkle ? 0.5 + Math.random() * 0.35 : 0.04 + Math.random() * 0.05,
                         twinkle: doTwinkle,
-                        tint: tint,
+                        rgbStr: tint.join(","),
+                        fill: "rgb(" + tint.join(",") + ")",
                         col: COLORS[(Math.random() * COLORS.length) | 0],
                         p: 0,        // прогрес лінії 0..1 (скільки «виросла»)
                         want: false
@@ -450,7 +452,7 @@
                     : 1 - d.tw + d.tw * (0.5 + 0.5 * Math.sin(t * d.sp + d.ph));
                 var alpha = d.a * flicker;
 
-                var tintStr = d.tint[0] + "," + d.tint[1] + "," + d.tint[2];
+                var tintStr = d.rgbStr;
 
                 if (d.star) {
                     // Єдиний плавний градієнт від яскравого центру до прозорого краю —
@@ -468,10 +470,12 @@
                     ctx.fill();
                 } else {
                     // тьмяні фонові зорі — теж із легким відтінком, а не чистим сірим
-                    ctx.fillStyle = "rgba(" + tintStr + "," + alpha * 0.85 + ")";
+                    ctx.fillStyle = d.fill; // готовий рядок кольору, прозорість через globalAlpha
+                    ctx.globalAlpha = alpha * 0.85;
                     ctx.beginPath();
                     ctx.arc(d.x, d.y, d.r, 0, 6.2832);
                     ctx.fill();
+                    ctx.globalAlpha = 1;
                 }
 
                 // На піку мерехтіння яскраві мерехтливі зорі дають тонкий

@@ -87,6 +87,8 @@ async function renderCards(scripts) {
                 toggleBtn.textContent = isCollapsed ? "Показати код ▾" : "Сховати код ▴";
             });
 
+            // Без await: усі файли вантажаться паралельно, а картки з'являються одразу
+            (async () => {
             try {
                 let code = "";
                 if (s.file) {
@@ -109,6 +111,7 @@ async function renderCards(scripts) {
                 pre.textContent = "❌ Помилка завантаження (" + s.file + "): " + error.message;
                 copyBtn.disabled = true;
             }
+            })();
         }
     }
 }

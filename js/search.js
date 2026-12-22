@@ -204,7 +204,6 @@
                 const al = document.createElement("div");
                 al.className = "a-label";
                 if (answers.length > 1) {
-                    al.textContent;
                     if (index > 0) al.style.marginTop = "12px"; // додаємо відступ між блоками
                 } else {
                     al.textContent = e.q ? "Відповідь" : "Правильний варіант";

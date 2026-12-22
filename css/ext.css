@@ -13,7 +13,7 @@
     --glass-b: rgba(48, 54, 61, 0.8);
 }
 
-html { scroll-behavior: smooth; scroll-padding-top: 76px; }
+html { scroll-padding-top: 76px; }
 
 .x-wrap { width: 100%; max-width: 1120px; margin: 0 auto; padding: 0 24px; }
 .x-narrow { max-width: 820px; }
@@ -661,7 +661,6 @@ code.inline { padding: 1px 6px; font: 12.5px "Fira Code", monospace; color: var(
    «ЗМЕНШИТИ РУХ»: без анімацій, усе одразу видно
    ============================================================ */
 @media (prefers-reduced-motion: reduce) {
-    html { scroll-behavior: auto; }
     .x-js [data-rv] { opacity: 1; transform: none; transition: none; }
     .x-chip-1 { opacity: 1; }
     .x-orb, .x-chip, .x-eyebrow i, .x-onebtn, .x-slides i, .x-q span.ok, .x-arrow i, .pp-btn.go.busy, .x-brand .accent, .pp-brand .accent { animation: none; }
